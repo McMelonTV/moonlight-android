@@ -60,6 +60,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.IBinder;
+import android.os.PowerManager;
 import android.util.Rational;
 import android.view.Display;
 import android.view.InputDevice;
@@ -124,6 +125,9 @@ public class Game extends Activity implements SurfaceHolder.Callback,
     private boolean autoEnterPip = false;
     private boolean surfaceCreated = false;
     private boolean attemptedConnection = false;
+    // Keep the stream activity alive across screen-off and recreate it on wake.
+    private boolean reconnectOnWakePending = false;
+    private boolean recreatingForWakeReconnect = false;
     private int suppressPipRefCount = 0;
     private String pcName;
     private String appName;
@@ -1060,8 +1064,21 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         inputCaptureProvider.destroy();
     }
 
+    private boolean isDeviceInteractive() {
+        PowerManager powerManager = (PowerManager) getSystemService(Context.POWER_SERVICE);
+        return powerManager == null || powerManager.isInteractive();
+    }
+
     @Override
     protected void onPause() {
+        // Detect display sleep early so connectionTerminated from the intentional
+        // disconnect does not show an error dialog or finish the activity.
+        if (!isFinishing() && !isDeviceInteractive() &&
+                (connected || connecting || attemptedConnection)) {
+            reconnectOnWakePending = true;
+            displayedFailureDialog = true;
+        }
+
         if (isFinishing()) {
             // Stop any further input device notifications before we lose focus (and pointer capture)
             if (controllerHandler != null) {
@@ -1076,6 +1093,19 @@ public class Game extends Activity implements SurfaceHolder.Callback,
     }
 
     @Override
+    protected void onStart() {
+        super.onStart();
+
+        // Screen is back on: rebuild Game so the decoder/connection start cleanly.
+        if (reconnectOnWakePending && isDeviceInteractive()) {
+            reconnectOnWakePending = false;
+            recreatingForWakeReconnect = true;
+            LimeLog.info("Device awake; recreating stream activity to reconnect");
+            recreate();
+        }
+    }
+
+    @Override
     protected void onStop() {
         super.onStop();
 
@@ -1084,6 +1114,23 @@ public class Game extends Activity implements SurfaceHolder.Callback,
 
         if (virtualController != null) {
             virtualController.hide();
+        }
+
+        // Activity is being recreated for wake-reconnect or a config change; don't finish.
+        if (recreatingForWakeReconnect || isChangingConfigurations()) {
+            if (conn != null) {
+                stopConnection();
+            }
+            return;
+        }
+
+        // Power button / display sleep: keep this activity and reconnect when the screen wakes.
+        if (!isFinishing() && reconnectOnWakePending && conn != null) {
+            // Suppress connectionTerminated failure UI from this intentional disconnect.
+            displayedFailureDialog = true;
+            stopConnection();
+            LimeLog.info("Screen off while streaming; will reconnect on wake");
+            return;
         }
 
         if (conn != null) {
@@ -2307,6 +2354,15 @@ public class Game extends Activity implements SurfaceHolder.Callback,
                 // Ungrab input
                 setInputGrabState(false);
 
+                // Intentional disconnect for display sleep — wait for wake + recreate.
+                if (reconnectOnWakePending || (!isFinishing() && !isDeviceInteractive())) {
+                    reconnectOnWakePending = true;
+                    displayedFailureDialog = true;
+                    stopConnection();
+                    LimeLog.info("Ignoring stream termination during screen off (will reconnect on wake)");
+                    return;
+                }
+
                 if (!displayedFailureDialog) {
                     displayedFailureDialog = true;
                     LimeLog.severe("Connection terminated: " + errorCode);
@@ -2570,6 +2626,12 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         if (attemptedConnection) {
             // Let the decoder know immediately that the surface is gone
             decoderRenderer.prepareForStop();
+
+            // Display sleep can destroy the surface before onPause/onStop.
+            if (!isFinishing() && !isDeviceInteractive()) {
+                reconnectOnWakePending = true;
+                displayedFailureDialog = true;
+            }
 
             if (connected) {
                 stopConnection();

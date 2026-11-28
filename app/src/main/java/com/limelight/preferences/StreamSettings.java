@@ -35,10 +35,14 @@ import com.limelight.LimeLog;
 import com.limelight.PcView;
 import com.limelight.R;
 import com.limelight.binding.video.MediaCodecHelper;
+import com.limelight.computers.ComputerDatabaseManager;
+import com.limelight.nvstream.http.ComputerDetails;
 import com.limelight.utils.Dialog;
 import com.limelight.utils.UiHelper;
 
 import java.lang.reflect.Method;
+import java.util.ArrayList;
+import java.util.List;
 
 public class StreamSettings extends Activity {
     private PreferenceConfiguration previousPrefs;
@@ -132,6 +136,52 @@ public class StreamSettings extends Activity {
             ListPreference pref = (ListPreference) findPreference(preferenceKey);
 
             pref.setValue(value);
+        }
+
+        private void populateStartupComputerPreference() {
+            ListPreference pref = (ListPreference) findPreference(PreferenceConfiguration.STARTUP_COMPUTER_UUID_PREF_STRING);
+            if (pref == null) {
+                return;
+            }
+
+            ArrayList<String> entries = new ArrayList<>();
+            ArrayList<String> values = new ArrayList<>();
+
+            entries.add(getResources().getString(R.string.startup_computer_none));
+            values.add("");
+
+            ComputerDatabaseManager dbManager = new ComputerDatabaseManager(getActivity());
+            List<ComputerDetails> computers = dbManager.getAllComputers();
+            dbManager.close();
+
+            String currentValue = PreferenceConfiguration.getStartupComputerUuid(getActivity());
+            boolean currentValueFound = currentValue == null || currentValue.isEmpty();
+
+            for (ComputerDetails computer : computers) {
+                if (computer.uuid == null || computer.uuid.isEmpty()) {
+                    continue;
+                }
+                String name = computer.name != null && !computer.name.isEmpty()
+                        ? computer.name
+                        : computer.uuid;
+                entries.add(name);
+                values.add(computer.uuid);
+                if (computer.uuid.equalsIgnoreCase(currentValue)) {
+                    currentValueFound = true;
+                }
+            }
+
+            pref.setEntries(entries.toArray(new CharSequence[entries.size()]));
+            pref.setEntryValues(values.toArray(new CharSequence[values.size()]));
+
+            if (!currentValueFound) {
+                // Preferred PC was removed; fall back to none.
+                PreferenceConfiguration.setStartupComputerUuid(getActivity(), null);
+                pref.setValue("");
+            }
+            else {
+                pref.setValue(currentValue != null ? currentValue : "");
+            }
         }
 
         private void appendPreferenceEntry(ListPreference pref, String newEntryName, String newEntryValue) {
@@ -386,6 +436,8 @@ public class StreamSettings extends Activity {
 
             addPreferencesFromResource(R.xml.preferences);
             PreferenceScreen screen = getPreferenceScreen();
+
+            populateStartupComputerPreference();
 
             // hide on-screen controls category on non touch screen devices
             if (!getActivity().getPackageManager().hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN)) {

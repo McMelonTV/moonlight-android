@@ -6,6 +6,7 @@ import java.net.UnknownHostException;
 
 import com.limelight.binding.PlatformBinding;
 import com.limelight.binding.crypto.AndroidCryptoProvider;
+import com.limelight.computers.ComputerDatabaseManager;
 import com.limelight.computers.ComputerManagerListener;
 import com.limelight.computers.ComputerManagerService;
 import com.limelight.grid.PcGridAdapter;
@@ -65,6 +66,9 @@ public class PcView extends Activity implements AdapterFragmentCallbacks {
     private ShortcutHelper shortcutHelper;
     private ComputerManagerService.ComputerManagerBinder managerBinder;
     private boolean freezeUpdates, runningPolling, inForeground, completeOnCreateCalled;
+    // Prevents re-entering auto-connect after ShortcutTrampoline recreates PcView.
+    private static boolean autoConnectLaunched;
+    private boolean skipAutoConnect;
     private final ServiceConnection serviceConnection = new ServiceConnection() {
         public void onServiceConnected(ComponentName className, IBinder binder) {
             final ComputerManagerService.ComputerManagerBinder localBinder =
@@ -119,6 +123,8 @@ public class PcView extends Activity implements AdapterFragmentCallbacks {
     private final static int FULL_APP_LIST_ID = 9;
     private final static int TEST_NETWORK_ID = 10;
     private final static int GAMESTREAM_EOL_ID = 11;
+    private final static int SET_STARTUP_ID = 12;
+    private final static int CLEAR_STARTUP_ID = 13;
 
     private void initializeViews() {
         setContentView(R.layout.activity_pc_view);
@@ -186,6 +192,9 @@ public class PcView extends Activity implements AdapterFragmentCallbacks {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
+        // Avoid auto-connecting when Android is restoring an existing task.
+        skipAutoConnect = savedInstanceState != null;
+
         // Assume we're in the foreground when created to avoid a race
         // between binding to CMS and onResume()
         inForeground = true;
@@ -243,6 +252,33 @@ public class PcView extends Activity implements AdapterFragmentCallbacks {
         pcGridAdapter = new PcGridAdapter(this, PreferenceConfiguration.readPreferences(this));
 
         initializeViews();
+
+        // After the PC list is ready, optionally jump straight to a preferred host.
+        maybeAutoConnectToStartupComputer();
+    }
+
+    private void maybeAutoConnectToStartupComputer() {
+        if (autoConnectLaunched || skipAutoConnect) {
+            return;
+        }
+
+        String uuid = PreferenceConfiguration.getStartupComputerUuid(this);
+        if (uuid == null || uuid.isEmpty()) {
+            return;
+        }
+
+        ComputerDatabaseManager dbManager = new ComputerDatabaseManager(this);
+        ComputerDetails computer = dbManager.getComputerByUUID(uuid);
+        dbManager.close();
+
+        if (computer == null) {
+            // The preferred PC was deleted or is no longer known.
+            PreferenceConfiguration.setStartupComputerUuid(this, null);
+            return;
+        }
+
+        autoConnectLaunched = true;
+        startActivity(ServerHelper.createPcShortcutIntent(this, computer));
     }
 
     private void startComputerUpdates() {
@@ -382,6 +418,14 @@ public class PcView extends Activity implements AdapterFragmentCallbacks {
         menu.add(Menu.NONE, TEST_NETWORK_ID, 5, getResources().getString(R.string.pcview_menu_test_network));
         menu.add(Menu.NONE, DELETE_ID, 6, getResources().getString(R.string.pcview_menu_delete_pc));
         menu.add(Menu.NONE, VIEW_DETAILS_ID, 7,  getResources().getString(R.string.pcview_menu_details));
+
+        String startupUuid = PreferenceConfiguration.getStartupComputerUuid(this);
+        if (computer.details.uuid != null && computer.details.uuid.equalsIgnoreCase(startupUuid)) {
+            menu.add(Menu.NONE, CLEAR_STARTUP_ID, 8, getResources().getString(R.string.pcview_menu_clear_startup_pc));
+        }
+        else {
+            menu.add(Menu.NONE, SET_STARTUP_ID, 8, getResources().getString(R.string.pcview_menu_set_startup_pc));
+        }
     }
 
     @Override
@@ -675,6 +719,20 @@ public class PcView extends Activity implements AdapterFragmentCallbacks {
                 HelpLauncher.launchGameStreamEolFaq(PcView.this);
                 return true;
 
+            case SET_STARTUP_ID:
+                PreferenceConfiguration.setStartupComputerUuid(this, computer.details.uuid);
+                Toast.makeText(this,
+                        getResources().getString(R.string.toast_startup_pc_set, computer.details.name),
+                        Toast.LENGTH_LONG).show();
+                return true;
+
+            case CLEAR_STARTUP_ID:
+                PreferenceConfiguration.setStartupComputerUuid(this, null);
+                Toast.makeText(this,
+                        getResources().getString(R.string.toast_startup_pc_cleared),
+                        Toast.LENGTH_LONG).show();
+                return true;
+
             default:
                 return super.onContextItemSelected(item);
         }
@@ -684,6 +742,12 @@ public class PcView extends Activity implements AdapterFragmentCallbacks {
         managerBinder.removeComputer(details);
 
         new DiskAssetLoader(this).deleteAssetsForComputer(details.uuid);
+
+        // Clear startup preference if this was the preferred PC
+        String startupUuid = PreferenceConfiguration.getStartupComputerUuid(this);
+        if (details.uuid != null && details.uuid.equalsIgnoreCase(startupUuid)) {
+            PreferenceConfiguration.setStartupComputerUuid(this, null);
+        }
 
         // Delete hidden games preference value
         getSharedPreferences(AppView.HIDDEN_APPS_PREF_FILENAME, MODE_PRIVATE)

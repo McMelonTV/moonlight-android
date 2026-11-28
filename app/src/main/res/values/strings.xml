@@ -23,6 +23,10 @@
     <string name="pcview_menu_test_network">Test Network Connection</string>
     <string name="pcview_menu_details">View Details</string>
     <string name="pcview_menu_eol">NVIDIA GameStream End-of-Service</string>
+    <string name="pcview_menu_set_startup_pc">Connect on app start</string>
+    <string name="pcview_menu_clear_startup_pc">Don\'t connect on app start</string>
+    <string name="toast_startup_pc_set">Will connect to %1$s when Moonlight starts</string>
+    <string name="toast_startup_pc_cleared">No longer connecting to a PC on app start</string>
 
     <!-- Network test strings -->
     <string name="nettest_title_waiting">Testing Network Connection</string>
@@ -234,6 +238,9 @@
     <string name="summary_language_list">Language to use for Moonlight</string>
     <string name="title_checkbox_small_icon_mode">Use small box art</string>
     <string name="summary_checkbox_small_icon_mode">Smaller box art in the app grid allows more apps to be visible on screen</string>
+    <string name="title_startup_computer_list">Connect on app start</string>
+    <string name="summary_startup_computer_list">Automatically open a paired PC when Moonlight launches</string>
+    <string name="startup_computer_none">None</string>
 
     <string name="category_host_settings">Host Settings</string>
     <string name="title_checkbox_enable_sops">Optimize game settings</string>
